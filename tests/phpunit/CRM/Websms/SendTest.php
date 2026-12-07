@@ -303,38 +303,6 @@ class CRM_Websms_SendTest extends CRM_Websms_Test_WebsmsTestCase {
   }
 
   /**
-   * A provider error stops the job, so the next run sends the rest.
-   */
-  public function testMassSmsStopsOnProviderError(): void {
-    self::$api->respond(401, '');
-    $contactIds = [
-      $this->createContactWithMobile('+43 680 1111111'),
-      $this->createContactWithMobile('+43 680 2222222'),
-    ];
-    $mailingId = $this->scheduleMassSms($contactIds, 'Hello');
-
-    $exception = NULL;
-    try {
-      civicrm_api3('Job', 'process_sms', []);
-    }
-    catch (CRM_Core_Exception $e) {
-      $exception = $e;
-    }
-
-    $this->assertNotNull($exception);
-    $this->assertStringContainsString('Authentication failed', $exception->getMessage());
-    $this->assertCount(1, self::$api->getRequests());
-    $this->assertSame('Running', $this->getJobStatus($mailingId));
-
-    self::$api->reset();
-    civicrm_api3('Job', 'process_sms', []);
-
-    $this->assertCount(2, self::$api->getRequests());
-    $this->assertSame(2, $this->countDeliveries($mailingId));
-    $this->assertSame('Complete', $this->getJobStatus($mailingId));
-  }
-
-  /**
    * Send a message and return the exception and the error messages logged.
    */
   private function sendAndCatch(string $recipient, string $message = 'Hello'): array {

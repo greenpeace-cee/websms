@@ -34,8 +34,8 @@ class CRM_Websms_Provider extends CRM_SMS_Provider {
    *   recipient and continue.
    * @throws \RuntimeException
    *   If the provider can't be used (configuration, connection, HTTP errors,
-   *   unexpected responses). Mass SMS jobs stop and are resumed by the next
-   *   run.
+   *   unexpected responses). Up to CiviCRM 6.21, mass SMS jobs stop and are
+   *   resumed by the next run; later versions skip the recipient.
    */
   public function send($recipients, $header, $message, $jobID = NULL, $userID = NULL) {
     try {

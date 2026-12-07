@@ -196,7 +196,8 @@ class CRM_Websms_Provider extends CRM_SMS_Provider {
       if ($type == 'international') {
         $tempPhone = '+' . $tempPhone;
       }
-      $normalizedPhone = ['phone' => $tempPhone];
+      // normalize_phone() reads phone_type_id to pick a phone type
+      $normalizedPhone = ['phone' => $tempPhone, 'phone_type_id' => NULL];
       $normalize = CRM_Utils_Normalize::singleton();
       if ($normalize->normalize_phone($normalizedPhone)) {
         $phone = $normalizedPhone['phone'];

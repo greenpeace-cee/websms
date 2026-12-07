@@ -1,7 +1,6 @@
 <?php
 
-use Civi\Api4\OptionGroup;
-use Civi\Api4\OptionValue;
+use Civi\Api4\SmsProvider;
 
 require_once 'websms.civix.php';
 
@@ -25,18 +24,6 @@ function websms_civicrm_config(&$config) {
  * @link https://docs.civicrm.org/dev/en/latest/hooks/hook_civicrm_install
  */
 function websms_civicrm_install() {
-  OptionGroup::get()
-    ->addSelect('id')
-    ->addWhere('name', '=', 'sms_provider_name')
-    ->addChain('OptionValue', OptionValue::create()
-      ->addValue('option_group_id', '$id')
-      ->addValue('name', 'websms')
-      ->addValue('label', 'websms')
-      ->addValue('value', 'websms.provider')
-      ->addValue('is_active', TRUE)
-    )
-    ->setCheckPermissions(FALSE)
-    ->execute();
   _websms_civix_civicrm_install();
 }
 
@@ -46,21 +33,9 @@ function websms_civicrm_install() {
  * @link https://docs.civicrm.org/dev/en/latest/hooks/hook_civicrm_uninstall
  */
 function websms_civicrm_uninstall() {
-  OptionGroup::get()
-    ->addSelect('id')
-    ->addWhere('name', '=', 'sms_provider_name')
-    ->addChain('OptionValue', OptionValue::delete()
-      ->addWhere('option_group_id', '=', '$id')
-      ->addWhere('name', '=', 'websms')
-    )
-    ->setCheckPermissions(FALSE)
+  SmsProvider::delete(FALSE)
+    ->addWhere('name', '=', 'websms.provider')
     ->execute();
-  // TODO: convert to APIv4 once SmsProvider is available
-  civicrm_api3('SmsProvider', 'get', [
-    'name'                   => 'websms.provider',
-    'options'                => ['limit' => 0],
-    'api.SmsProvider.delete' => [],
-  ]);
 }
 
 /**
@@ -69,22 +44,10 @@ function websms_civicrm_uninstall() {
  * @link https://docs.civicrm.org/dev/en/latest/hooks/hook_civicrm_enable
  */
 function websms_civicrm_enable() {
-  OptionGroup::get()
-    ->addSelect('id')
-    ->addWhere('name', '=', 'sms_provider_name')
-    ->addChain('OptionValue', OptionValue::update()
-      ->addWhere('option_group_id', '=', '$id')
-      ->addWhere('name', '=', 'websms')
-      ->addValue('is_active', TRUE)
-    )
-    ->setCheckPermissions(FALSE)
+  SmsProvider::update(FALSE)
+    ->addWhere('name', '=', 'websms.provider')
+    ->addValue('is_active', TRUE)
     ->execute();
-  // TODO: convert to APIv4 once SmsProvider is available
-  civicrm_api3('SmsProvider', 'get', [
-    'name'                   => 'websms.provider',
-    'is_active'              => 0,
-    'api.SmsProvider.create' => ['is_active' => 1],
-  ]);
   _websms_civix_civicrm_enable();
 }
 
@@ -94,20 +57,8 @@ function websms_civicrm_enable() {
  * @link https://docs.civicrm.org/dev/en/latest/hooks/hook_civicrm_disable
  */
 function websms_civicrm_disable() {
-  OptionGroup::get()
-    ->addSelect('id')
-    ->addWhere('name', '=', 'sms_provider_name')
-    ->addChain('OptionValue', OptionValue::update()
-      ->addWhere('option_group_id', '=', '$id')
-      ->addWhere('name', '=', 'websms')
-      ->addValue('is_active', FALSE)
-    )
-    ->setCheckPermissions(FALSE)
+  SmsProvider::update(FALSE)
+    ->addWhere('name', '=', 'websms.provider')
+    ->addValue('is_active', FALSE)
     ->execute();
-  // TODO: convert to APIv4 once SmsProvider is available
-  civicrm_api3('SmsProvider', 'get', [
-    'name'                   => 'websms.provider',
-    'is_active'              => 1,
-    'api.SmsProvider.create' => ['is_active' => 0],
-  ]);
 }

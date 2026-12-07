@@ -1,60 +1,46 @@
 <?php
 
-use Civi\Api4\OptionValue;
+use Civi\Api4\SmsProvider;
 
 /**
- * The SMS provider option and provider records across enable, disable and
- * uninstall.
+ * SMS providers across enable, disable and uninstall.
  *
  * @group headless
  */
 class CRM_Websms_LifecycleTest extends CRM_Websms_Test_WebsmsTestCase {
 
-  public function testInstallRegistersProviderOption(): void {
-    $this->assertSame([
-      'name' => 'websms',
-      'label' => 'websms',
-      'value' => 'websms.provider',
-      'is_active' => TRUE,
-    ], $this->getProviderOption());
-  }
-
   public function testDisableAndEnableToggleProviders(): void {
     $providerId = $this->createProvider();
+    $otherActiveId = $this->createProvider(['name' => 'CiviTestSMSProvider']);
+    $otherInactiveId = $this->createProvider(['name' => 'CiviTestSMSProvider', 'is_active' => FALSE]);
 
     websms_civicrm_disable();
 
-    $this->assertFalse($this->getProviderOption()['is_active']);
-    $this->assertSame('0', $this->getProvider($providerId)['is_active']);
+    $this->assertFalse($this->isProviderActive($providerId));
+    $this->assertTrue($this->isProviderActive($otherActiveId));
 
     websms_civicrm_enable();
 
-    $this->assertTrue($this->getProviderOption()['is_active']);
-    $this->assertSame('1', $this->getProvider($providerId)['is_active']);
+    $this->assertTrue($this->isProviderActive($providerId));
+    $this->assertFalse($this->isProviderActive($otherInactiveId));
   }
 
-  public function testUninstallRemovesOptionAndProviders(): void {
+  public function testUninstallRemovesProviders(): void {
     $providerId = $this->createProvider();
+    $otherProviderId = $this->createProvider(['name' => 'CiviTestSMSProvider']);
 
     websms_civicrm_uninstall();
 
-    $this->assertNull($this->getProviderOption());
-    $this->assertSame(0, civicrm_api3('SmsProvider', 'getcount', ['id' => $providerId]));
+    $remaining = SmsProvider::get(FALSE)->addWhere('id', 'IN', [$providerId, $otherProviderId])->execute()->column('id');
+    $this->assertSame([$otherProviderId], $remaining);
   }
 
-  private function getProviderOption(): ?array {
-    $option = OptionValue::get(FALSE)
-      ->addSelect('name', 'label', 'value', 'is_active')
-      ->addWhere('option_group_id:name', '=', 'sms_provider_name')
-      ->addWhere('name', '=', 'websms')
+  private function isProviderActive(int $providerId): bool {
+    return SmsProvider::get(FALSE)
+      ->addSelect('is_active')
+      ->addWhere('id', '=', $providerId)
       ->execute()
-      ->first();
-    unset($option['id']);
-    return $option;
-  }
-
-  private function getProvider(int $providerId): array {
-    return civicrm_api3('SmsProvider', 'getsingle', ['id' => $providerId]);
+      ->single()['is_active'];
   }
 
 }

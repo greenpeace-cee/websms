@@ -1,0 +1,36 @@
+name: "Run unit tests"
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+
+jobs:
+  # All tests, with the optional extensions websms integrates with.
+  tests:
+    uses: greenpeace-cee/civi-ci/.github/workflows/tests.yml@main
+    with:
+      civicrm: '["5.69"]'
+      php: '["7.4"]'
+      build-type: '["drupal-clean"]'
+      dependencies: |
+        https://github.com/greenpeace-cee/com.cividesk.normalize.git master
+      install-script: |
+        composer install --working-dir="$EXT_DIR/$EXTENSION" --no-dev --no-interaction --no-progress
+        cv en "$EXTENSION"
+      test-script: |
+        CIVICRM_UF=UnitTests phpunit9 --log-junit "$JUNIT_DIR/phpunit.xml"
+
+  # Without optional extensions.
+  tests-minimal:
+    uses: greenpeace-cee/civi-ci/.github/workflows/tests.yml@main
+    with:
+      civicrm: '["5.69"]'
+      php: '["7.4"]'
+      build-type: '["drupal-clean"]'
+      install-script: |
+        composer install --working-dir="$EXT_DIR/$EXTENSION" --no-dev --no-interaction --no-progress
+        cv en "$EXTENSION"
+      test-script: |
+        CIVICRM_UF=UnitTests phpunit9 --log-junit "$JUNIT_DIR/phpunit.xml"

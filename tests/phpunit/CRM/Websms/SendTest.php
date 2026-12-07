@@ -49,6 +49,16 @@ class CRM_Websms_SendTest extends CRM_Websms_Test_WebsmsTestCase {
     ], $this->getSentMessages()[0]);
   }
 
+  public function testEachProviderUsesItsOwnSettings(): void {
+    $otherProviderId = $this->createProvider(['api_url' => self::$api->getUrl(), 'password' => 'other-token']);
+
+    $this->getProvider()->send('436801234567', [], 'Hello');
+    CRM_SMS_Provider::singleton(['provider_id' => $otherProviderId])->send('436801234567', [], 'Hello');
+
+    $headers = array_column(self::$api->getRequests(), 'headers');
+    $this->assertSame(['Bearer secret-token', 'Bearer other-token'], array_column($headers, 'authorization'));
+  }
+
   public function testMaxSmsPerMessageSetting(): void {
     \Civi::settings()->set('websms_max_sms_per_message', 2);
 

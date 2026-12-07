@@ -8,19 +8,18 @@ class CRM_Websms_Provider extends CRM_SMS_Provider {
 
   protected $providerInfo = [];
 
-  static private $_singleton;
-
   public function __construct(array $provider) {
     if (!empty($provider['provider_id'])) {
       $this->providerInfo = CRM_SMS_BAO_Provider::getProviderInfo($provider['provider_id']);
     }
   }
 
+  /**
+   * Core caches the instance per provider (CRM_SMS_Provider::singleton()).
+   */
   public static function &singleton($providerParams = [], $force = FALSE) {
-    if (!isset(self::$_singleton)) {
-      self::$_singleton = new self($providerParams);
-    }
-    return self::$_singleton;
+    $provider = new static($providerParams);
+    return $provider;
   }
 
   /**

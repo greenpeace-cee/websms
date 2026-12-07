@@ -69,15 +69,11 @@ abstract class CRM_Websms_Test_WebsmsTestCase extends \PHPUnit\Framework\TestCas
 
   public function setUp(): void {
     parent::setUp();
-    // Provider instances are cached in static properties.
+    // Core caches provider instances in a static property.
     $reset = function () {
-      self::$_singleton = NULL;
-    };
-    \Closure::bind($reset, NULL, CRM_Websms_Provider::class)();
-    $resetCore = function () {
       self::$_singleton = [];
     };
-    \Closure::bind($resetCore, NULL, CRM_SMS_Provider::class)();
+    \Closure::bind($reset, NULL, CRM_SMS_Provider::class)();
   }
 
   public function tearDown(): void {

@@ -1,5 +1,8 @@
 <?php
 
+use GuzzleHttp\Client;
+use GuzzleHttp\Exception\GuzzleException;
+
 class CRM_Websms_Provider extends CRM_SMS_Provider {
 
 
@@ -31,64 +34,89 @@ class CRM_Websms_Provider extends CRM_SMS_Provider {
    * @throws \CRM_Core_Exception
    *   If the recipient or message was rejected. Core's callers skip the
    *   recipient and continue.
-   * @throws \Exception
-   *   If the provider can't be used (configuration, authentication, connection,
-   *   HTTP errors, unreadable responses). Mass SMS jobs stop and are resumed
-   *   by the next run.
+   * @throws \RuntimeException
+   *   If the provider can't be used (configuration, connection, HTTP errors,
+   *   unexpected responses). Mass SMS jobs stop and are resumed by the next
+   *   run.
    */
   public function send($recipients, $header, $message, $jobID = NULL, $userID = NULL) {
     try {
       return $this->sendTextMessage($recipients, $message);
     }
     catch (Exception $e) {
-      Civi::log()->error("[websms] Sending a message to {$recipients} failed: " . get_class($e) . ": {$e->getMessage()}");
-      if ($this->isRejection($e)) {
-        throw new CRM_Core_Exception($e->getMessage(), $e->getCode(), [], $e);
-      }
+      Civi::log()->error("[websms] Sending a message to {$recipients} failed: {$e->getMessage()}");
       throw $e;
     }
   }
 
-  /**
-   * Whether the recipient or message was rejected, as opposed to an error that
-   * affects every message.
-   */
-  private function isRejection(Exception $e): bool {
-    // The API reports rejections with status codes 4000-4999. The SDK uses
-    // code 0 for responses it can't read.
-    return $e instanceof WebSmsCom_ParameterValidationException
-      || ($e instanceof WebSmsCom_ApiException && $e->getCode() >= 4000 && $e->getCode() < 5000);
-  }
-
-  private function sendTextMessage($recipients, $message) {
+  private function sendTextMessage(string $recipients, string $message): string {
     if (empty($this->providerInfo['password']) || empty($this->providerInfo['api_url'])) {
-      throw new \Exception(
-        'password and api_url need to be set to use the websms provider'
-      );
+      throw new RuntimeException('password and api_url need to be set to use the websms provider');
     }
-    $maxSmsPerMessage = (int) \Civi::settings()->get('websms_max_sms_per_message');
+    $maxSmsPerMessage = (int) Civi::settings()->get('websms_max_sms_per_message');
     if ($maxSmsPerMessage < 1) {
-      throw new Exception('websms_max_sms_per_message must be at least 1');
+      throw new RuntimeException('websms_max_sms_per_message must be at least 1');
     }
+    $recipient = $this->stripPhone($recipients);
+    if (!preg_match('/^[1-9][0-9]{0,14}$/', $recipient)) {
+      throw new CRM_Core_Exception("Recipient '{$recipient}' is invalid: the API only accepts international numbers without prefix, e.g. 4367612345678");
+    }
+
     try {
-      $smsClient = new WebSmsCom_Client(
-        $this->providerInfo['password'],
-        '',
-        $this->providerInfo['api_url'],
-        WebSmsCom_AuthenticationMode::ACCESS_TOKEN
-      );
+      $payload = json_encode([
+        'recipientAddressList' => [$recipient],
+        'messageContent' => $message,
+        'maxSmsPerMessage' => $maxSmsPerMessage,
+      ], JSON_THROW_ON_ERROR);
     }
-    catch (WebSmsCom_ParameterValidationException $e) {
-      throw new Exception("Invalid api_url for the websms provider: {$e->getMessage()}");
+    catch (JsonException $e) {
+      throw new CRM_Core_Exception("The message can't be sent: {$e->getMessage()}");
     }
-    $smsClient->setSslVerifyHost(2);
-    $message  = new WebSmsCom_TextMessage(
-      [$this->stripPhone($recipients)],
-      $message
-    );
-    $result = $smsClient->send($message, $maxSmsPerMessage);
-    Civi::log()->debug("[websms] Message {$result->getTransferId()} sent to {$recipients} with result {$result->getStatusCode()}: '{$result->getStatusMessage()}'");
-    return $result->getTransferId();
+
+    $url = rtrim($this->providerInfo['api_url'], '/') . '/json/smsmessaging/text';
+    try {
+      $response = (new Client())->post($url, [
+        'headers' => [
+          'Authorization' => 'Bearer ' . $this->providerInfo['password'],
+          'Content-Type' => 'application/json;charset=UTF-8',
+        ],
+        'body' => $payload,
+        'http_errors' => FALSE,
+        'timeout' => 10,
+        'verify' => (bool) Civi::settings()->get('verifySSL'),
+      ]);
+    }
+    catch (GuzzleException | InvalidArgumentException $e) {
+      // InvalidArgumentException: malformed api_url
+      throw new RuntimeException("Request to the websms API failed: {$e->getMessage()}", 0, $e);
+    }
+
+    $status = $response->getStatusCode();
+    $body = (string) $response->getBody();
+    if ($status === 401) {
+      throw new RuntimeException('Authentication failed: invalid API token');
+    }
+    if ($status !== 200) {
+      throw new RuntimeException("Unexpected HTTP status {$status}: {$body}");
+    }
+    $result = json_decode($body, TRUE);
+    if (!isset($result['statusCode'])) {
+      throw new RuntimeException("Unexpected response: {$body}");
+    }
+    $statusCode = (int) $result['statusCode'];
+    $statusMessage = (string) ($result['statusMessage'] ?? '');
+    if ($statusCode === 2000 || $statusCode === 2001) {
+      if (!is_string($result['transferId'] ?? NULL)) {
+        throw new RuntimeException("Unexpected response: {$body}");
+      }
+      Civi::log()->debug("[websms] Message {$result['transferId']} sent to {$recipients} with result {$statusCode}: '{$statusMessage}'");
+      return $result['transferId'];
+    }
+    // Status codes 4000-4999: the recipient or message was rejected
+    if ($statusCode >= 4000 && $statusCode < 5000) {
+      throw new CRM_Core_Exception($statusMessage, $statusCode);
+    }
+    throw new RuntimeException("API error {$statusCode}: {$statusMessage}");
   }
 
   public function inbound() {

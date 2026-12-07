@@ -82,7 +82,7 @@ class CRM_Websms_SendTest extends CRM_Websms_Test_WebsmsTestCase {
   }
 
   /**
-   * The SDK only accepts international numbers without prefix.
+   * The API only accepts international numbers without prefix.
    *
    * @dataProvider rejectedRecipientProvider
    */
@@ -99,61 +99,66 @@ class CRM_Websms_SendTest extends CRM_Websms_Test_WebsmsTestCase {
       'rejected recipient' => [
         ['statusCode' => 4019, 'statusMessage' => 'Invalid recipient'],
         200,
-        WebSmsCom_ApiException::class,
         TRUE,
         'Invalid recipient',
       ],
       'API internal error' => [
         ['statusCode' => 5000, 'statusMessage' => 'Internal error'],
         200,
-        WebSmsCom_ApiException::class,
         FALSE,
-        'Internal error',
+        'API error 5000: Internal error',
       ],
-      'no status code' => [
-        ['statusCode' => 0, 'statusMessage' => ''],
+      'unreadable response' => [
+        'Connection established',
         200,
-        WebSmsCom_ApiException::class,
         FALSE,
-        '',
+        'Unexpected response: Connection established',
       ],
       'invalid token' => [
         '',
         401,
-        WebSmsCom_AuthorizationFailedException::class,
         FALSE,
-        'Authentication failed. Invalid access token.',
+        'Authentication failed: invalid API token',
       ],
       'server error' => [
         'Internal Server Error',
         500,
-        WebSmsCom_HttpConnectionException::class,
         FALSE,
-        "Response HTTP Status: 500\nInternal Server Error",
+        'Unexpected HTTP status 500: Internal Server Error',
+      ],
+      'transfer ID not a string' => [
+        ['statusCode' => 2000, 'statusMessage' => 'OK', 'transferId' => ['x']],
+        200,
+        FALSE,
+        'Unexpected response: {"statusCode":2000,"statusMessage":"OK","transferId":["x"]}',
+      ],
+      'success without transfer ID' => [
+        ['statusCode' => 2000, 'statusMessage' => 'OK'],
+        200,
+        FALSE,
+        'Unexpected response: {"statusCode":2000,"statusMessage":"OK"}',
       ],
     ];
   }
 
   /**
-   * Rejections throw CRM_Core_Exception, other errors are rethrown as is.
+   * Rejections throw CRM_Core_Exception, provider errors RuntimeException.
    *
    * @dataProvider errorProvider
    *
    * @param array|string $body
    * @param int $status
-   * @param string $sdkException
    * @param bool $isRejection
    * @param string $expectedMessage
    */
-  public function testErrorIsThrownAndLogged($body, int $status, string $sdkException, bool $isRejection, string $expectedMessage): void {
+  public function testErrorIsThrownAndLogged($body, int $status, bool $isRejection, string $expectedMessage): void {
     self::$api->respond($status, $body);
 
     [$exception, $log] = $this->sendAndCatch('+43 680 1234567');
 
-    $this->assertInstanceOf($isRejection ? CRM_Core_Exception::class : $sdkException, $exception);
-    $this->assertSame($isRejection, $exception instanceof CRM_Core_Exception);
+    $this->assertSame($isRejection ? CRM_Core_Exception::class : RuntimeException::class, $exception ? get_class($exception) : NULL);
     $this->assertSame($expectedMessage, $exception->getMessage());
-    $this->assertSame(["[websms] Sending a message to +43 680 1234567 failed: {$sdkException}: {$expectedMessage}"], $log);
+    $this->assertSame(["[websms] Sending a message to +43 680 1234567 failed: {$expectedMessage}"], $log);
   }
 
   public function configurationErrorProvider(): array {
@@ -167,11 +172,6 @@ class CRM_Websms_SendTest extends CRM_Websms_Test_WebsmsTestCase {
         [],
         0,
         'websms_max_sms_per_message must be at least 1',
-      ],
-      'URL without port' => [
-        ['api_url' => 'ftp://example.org'],
-        5,
-        'Invalid api_url for the websms provider: Invalid url when calling sms.at gateway class. Missing Port.',
       ],
     ];
   }
@@ -187,10 +187,37 @@ class CRM_Websms_SendTest extends CRM_Websms_Test_WebsmsTestCase {
 
     [$exception, $log] = $this->sendAndCatch('436801234567');
 
-    $this->assertInstanceOf(Exception::class, $exception);
-    $this->assertSame(Exception::class, get_class($exception));
+    $this->assertSame(RuntimeException::class, $exception ? get_class($exception) : NULL);
     $this->assertSame($expectedMessage, $exception->getMessage());
-    $this->assertSame(["[websms] Sending a message to 436801234567 failed: Exception: {$expectedMessage}"], $log);
+    $this->assertSame(["[websms] Sending a message to 436801234567 failed: {$expectedMessage}"], $log);
+    $this->assertSame([], self::$api->getRequests());
+  }
+
+  public static function requestErrorProvider(): array {
+    return [
+      // Nothing listens on port 9 (discard) of the loopback interface.
+      'connection refused' => ['http://127.0.0.1:9/'],
+      'malformed URL' => ['http:///json'],
+    ];
+  }
+
+  /**
+   * @dataProvider requestErrorProvider
+   */
+  public function testRequestErrorIsProviderError(string $apiUrl): void {
+    $this->providerId = $this->createProvider(['api_url' => $apiUrl]);
+
+    [$exception] = $this->sendAndCatch('436801234567');
+
+    $this->assertSame(RuntimeException::class, $exception ? get_class($exception) : NULL);
+    $this->assertStringStartsWith('Request to the websms API failed: ', $exception->getMessage());
+  }
+
+  public function testInvalidUtf8IsRejected(): void {
+    [$exception] = $this->sendAndCatch('436801234567', "Gr\xFC\xDFe");
+
+    $this->assertInstanceOf(CRM_Core_Exception::class, $exception);
+    $this->assertStringStartsWith("The message can't be sent: ", $exception->getMessage());
     $this->assertSame([], self::$api->getRequests());
   }
 
@@ -300,11 +327,11 @@ class CRM_Websms_SendTest extends CRM_Websms_Test_WebsmsTestCase {
   /**
    * Send a message and return the exception and the error messages logged.
    */
-  private function sendAndCatch(string $recipient): array {
+  private function sendAndCatch(string $recipient, string $message = 'Hello'): array {
     $exception = NULL;
     $log = CRM_Websms_Test_LogCapture::start();
     try {
-      $this->getProvider()->send($recipient, [], 'Hello');
+      $this->getProvider()->send($recipient, [], $message);
     }
     catch (Exception $e) {
       $exception = $e;

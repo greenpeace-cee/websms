@@ -51,11 +51,15 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
   public function setUp(): void {
     parent::setUp();
     $this->providerId = $this->createProvider();
-    $this->recipientContactId = (int) civicrm_api3('Contact', 'create', [
-      'contact_type' => 'Individual',
-      'display_name' => '0800911971',
-      'api.Phone.create' => ['phone' => '0800911971'],
-    ])['id'];
+    $this->recipientContactId = Contact::create(FALSE)
+      ->addValue('contact_type', 'Individual')
+      ->addValue('display_name', '0800911971')
+      ->addChain('phone', \Civi\Api4\Phone::create(FALSE)
+        ->addValue('contact_id', '$id')
+        ->addValue('phone', '0800911971')
+      )
+      ->execute()
+      ->single()['id'];
   }
 
   public function hook_civicrm_inboundSMS(&$message): void {

@@ -93,16 +93,19 @@ abstract class CRM_Websms_Test_WebsmsTestCase extends \PHPUnit\Framework\TestCas
    *   Provider ID
    */
   protected function createProvider(array $params = []): int {
-    return (int) civicrm_api3('SmsProvider', 'create', $params + [
-      'name' => 'websms.provider',
-      'title' => 'websms',
-      'username' => 'websms',
-      'password' => 'secret-token',
-      'api_type' => CRM_Core_PseudoConstant::getKey('CRM_SMS_DAO_Provider', 'api_type', 'http'),
-      'api_url' => 'https://api.websms.com/',
-      'api_params' => 'key=hunter2',
-      'is_active' => 1,
-    ])['id'];
+    return \Civi\Api4\SmsProvider::create(FALSE)
+      ->setValues($params + [
+        'name' => 'websms.provider',
+        'title' => 'websms',
+        'username' => 'websms',
+        'password' => 'secret-token',
+        'api_type:name' => 'http',
+        'api_url' => 'https://api.websms.com/',
+        'api_params' => 'key=hunter2',
+        'is_active' => TRUE,
+      ])
+      ->execute()
+      ->single()['id'];
   }
 
 }

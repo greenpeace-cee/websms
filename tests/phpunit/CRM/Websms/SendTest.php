@@ -424,10 +424,17 @@ class CRM_Websms_SendTest extends CRM_Websms_Test_WebsmsTestCase {
   }
 
   private function scheduleMassSms(array $contactIds, string $text): int {
-    $groupId = (int) civicrm_api3('Group', 'create', ['title' => 'SMS recipients ' . uniqid()])['id'];
+    $groupId = \Civi\Api4\Group::create(FALSE)
+      ->addValue('title', 'SMS recipients')
+      ->execute()
+      ->single()['id'];
     foreach ($contactIds as $contactId) {
-      civicrm_api3('GroupContact', 'create', ['group_id' => $groupId, 'contact_id' => $contactId]);
+      \Civi\Api4\GroupContact::create(FALSE)
+        ->addValue('group_id', $groupId)
+        ->addValue('contact_id', $contactId)
+        ->execute();
     }
+    // API3: API4 can't schedule a mailing.
     return (int) civicrm_api3('Mailing', 'create', [
       'name' => 'Mass SMS',
       'sms_provider_id' => $this->providerId,

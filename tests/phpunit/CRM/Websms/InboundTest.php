@@ -2,9 +2,11 @@
 
 use Civi\Api4\Activity;
 use Civi\Api4\Contact;
+use GuzzleHttp\Psr7\ServerRequest;
 
 /**
- * Inbound messages posted to core's SMS callback page (civicrm/sms/callback).
+ * Notifications from LINK Mobility posted to civicrm/websms/webhook, and to
+ * core's deprecated SMS callback page (civicrm/sms/callback).
  *
  * @group headless
  */
@@ -20,6 +22,9 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
     'textMessageContent' => 'message content',
   ];
 
+  /**
+   * As documented by LINK Mobility: no address types.
+   */
   private const DELIVERY_REPORT = [
     'messageType' => 'deliveryReport',
     'notificationId' => '050f9005180a2a212469',
@@ -60,8 +65,16 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
     }
   }
 
+  public function testRoute(): void {
+    $route = CRM_Core_Menu::get('civicrm/websms/webhook');
+
+    $this->assertSame(['CRM_Websms_Page_Webhook', 'handle'], $route['page_callback']);
+    $this->assertSame([['*always allow*'], 'and'], $route['access_arguments']);
+    $this->assertNotEmpty($route['is_public']);
+  }
+
   public function testTextMessageCreatesInboundActivity(): void {
-    $response = $this->postCallback(self::TEXT_MESSAGE);
+    $response = $this->postWebhook(self::TEXT_MESSAGE);
 
     $activity = $this->getInboundActivities()[0];
     $this->assertSame(['statusCode' => 2000, 'statusMessage' => 'ok activity_id=' . $activity['id']], $response);
@@ -82,7 +95,7 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
    * contacts by from and to).
    */
   public function testInboundSmsHookReceivesMessage(): void {
-    $this->postCallback(self::TEXT_MESSAGE);
+    $this->postWebhook(self::TEXT_MESSAGE);
 
     $this->assertCount(1, $this->inboundMessages);
     $message = $this->inboundMessages[0];
@@ -98,7 +111,7 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
     $this->assertSame($message->from, $this->getInboundActivities()[0]['phone_number']);
   }
 
-  public function messageTypeProvider(): array {
+  public function messageDetailsProvider(): array {
     return [
       'binary' => [
         [
@@ -108,21 +121,18 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
         ] + self::TEXT_MESSAGE,
         '[unsupported binary message]',
       ],
-      'delivery report with address types' => [
-        self::DELIVERY_REPORT + [
-          'senderAddressType' => 'international',
-          'recipientAddressType' => 'national',
-        ],
-        'Delivery report for message 005c94d5c1000ac11e4a: delivered',
+      'text "0"' => [
+        ['textMessageContent' => '0'] + self::TEXT_MESSAGE,
+        '0',
       ],
     ];
   }
 
   /**
-   * @dataProvider messageTypeProvider
+   * @dataProvider messageDetailsProvider
    */
-  public function testMessageTypeDetails(array $request, string $expectedDetails): void {
-    $response = $this->postCallback($request);
+  public function testMessageDetails(array $request, string $expectedDetails): void {
+    $response = $this->postWebhook($request);
 
     $this->assertSame(2000, $response['statusCode']);
     $activities = $this->getInboundActivities();
@@ -130,38 +140,68 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
     $this->assertSame($expectedDetails, $activities[0]['details']);
   }
 
+  public function testDeliveryReportIsConfirmedAndLogged(): void {
+    $log = CRM_Websms_Test_LogCapture::start();
+    try {
+      $response = $this->postWebhook(self::DELIVERY_REPORT);
+    }
+    finally {
+      $log->stop();
+    }
+
+    $this->assertSame(['statusCode' => 2000, 'statusMessage' => 'ok'], $response);
+    $this->assertSame(['[websms] Delivery report for message 005c94d5c1000ac11e4a: delivered'], $log->getMessages('info'));
+    $this->assertSame([], $this->getInboundActivities());
+  }
+
   public function invalidRequestProvider(): array {
     return [
+      'empty body' => [
+        '',
+        'Empty request body',
+      ],
+      'invalid JSON' => [
+        '{"messageType": ',
+        'Request body is not a JSON object',
+      ],
+      'JSON string' => [
+        '"text"',
+        'Request body is not a JSON object',
+      ],
       'empty object' => [
-        [],
+        '{}',
         'Required fields are missing: messageType, notificationId, senderAddress, senderAddressType, recipientAddress, recipientAddressType',
       ],
       'text without content' => [
-        array_diff_key(self::TEXT_MESSAGE, ['textMessageContent' => 1]),
+        json_encode(['textMessageContent' => ''] + self::TEXT_MESSAGE),
         'Required fields are missing: textMessageContent',
       ],
-      // LINK Mobility sends no address types with delivery reports.
-      'delivery report as documented' => [
-        self::DELIVERY_REPORT,
-        'Required fields are missing: senderAddressType, recipientAddressType',
-      ],
       'delivery report without status' => [
-        array_diff_key(self::DELIVERY_REPORT, ['deliveryReportMessageStatus' => 1]) + [
-          'senderAddressType' => 'international',
-          'recipientAddressType' => 'national',
-        ],
+        json_encode(array_diff_key(self::DELIVERY_REPORT, ['deliveryReportMessageStatus' => 1])),
         'Required fields are missing: deliveryReportMessageStatus',
       ],
+      'text as array' => [
+        json_encode(['textMessageContent' => ['message']] + self::TEXT_MESSAGE),
+        'Fields must be strings: textMessageContent',
+      ],
+      'numbers as numbers' => [
+        json_encode(['senderAddress' => 436801234567, 'notificationId' => 1] + self::TEXT_MESSAGE),
+        'Fields must be strings: notificationId, senderAddress',
+      ],
+      'message type as array' => [
+        json_encode(['messageType' => ['text']] + self::TEXT_MESSAGE),
+        'Fields must be strings: messageType',
+      ],
       'unknown message type' => [
-        ['messageType' => 'mms'] + self::TEXT_MESSAGE,
+        json_encode(['messageType' => 'mms'] + self::TEXT_MESSAGE),
         'Unknown messageType mms',
       ],
       'national sender' => [
-        ['senderAddressType' => 'national'] + self::TEXT_MESSAGE,
+        json_encode(['senderAddressType' => 'national'] + self::TEXT_MESSAGE),
         'Unknown senderAddressType national',
       ],
       'unknown recipient address type' => [
-        ['recipientAddressType' => 'alphanumeric'] + self::TEXT_MESSAGE,
+        json_encode(['recipientAddressType' => 'alphanumeric'] + self::TEXT_MESSAGE),
         'Unknown recipientAddressType alphanumeric',
       ],
     ];
@@ -170,8 +210,8 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
   /**
    * @dataProvider invalidRequestProvider
    */
-  public function testInvalidRequestIsRejected(array $request, string $expectedMessage): void {
-    $response = $this->postCallback($request);
+  public function testInvalidRequestIsRejected(string $body, string $expectedMessage): void {
+    $response = $this->postWebhook($body);
 
     $this->assertSame(['statusCode' => 4000, 'statusMessage' => $expectedMessage], $response);
     $this->assertSame([], $this->getInboundActivities());
@@ -181,6 +221,11 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
     return [
       'missing key' => [
         ['key' => NULL],
+        'key=hunter2',
+        ['statusCode' => 4001, 'statusMessage' => 'Missing authentication parameter "key"'],
+      ],
+      'key as array' => [
+        ['key' => ['hunter2']],
         'key=hunter2',
         ['statusCode' => 4001, 'statusMessage' => 'Missing authentication parameter "key"'],
       ],
@@ -214,7 +259,7 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
   public function testAuthentication(array $query, string $apiParams, ?array $expectedResponse): void {
     $this->providerId = $this->createProvider(['api_params' => $apiParams]);
 
-    $response = $this->postCallback(self::TEXT_MESSAGE, $query);
+    $response = $this->postWebhook(self::TEXT_MESSAGE, $query);
 
     if ($expectedResponse) {
       $this->assertSame($expectedResponse, $response);
@@ -226,70 +271,118 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
     }
   }
 
+  public function unknownProviderProvider(): array {
+    return [
+      'no provider ID' => [['provider_id' => NULL]],
+      'not a number' => [['provider_id' => 'abc']],
+      'no such provider' => [['provider_id' => '999999999']],
+      'inactive provider' => [['is_active' => 0]],
+      'other provider type' => [['name' => 'CiviTestSMSProvider']],
+    ];
+  }
+
+  /**
+   * @dataProvider unknownProviderProvider
+   *
+   * @param array $params
+   *   Query parameters, or the values of a provider to create
+   */
+  public function testUnknownProviderIsRejected(array $params): void {
+    $query = [];
+    if (array_key_exists('provider_id', $params)) {
+      $query = $params;
+    }
+    else {
+      $this->providerId = $this->createProvider($params);
+    }
+
+    $response = $this->postWebhook(self::TEXT_MESSAGE, $query);
+
+    $this->assertSame(['statusCode' => 4000, 'statusMessage' => 'Unknown provider'], $response);
+    $this->assertSame([], $this->getInboundActivities());
+  }
+
   public function testProcessingErrorIsReported(): void {
     $this->inboundException = new RuntimeException('Something broke');
 
-    $response = $this->postCallback(self::TEXT_MESSAGE);
+    $response = $this->postWebhook(self::TEXT_MESSAGE);
 
     $this->assertSame(['statusCode' => 5000, 'statusMessage' => 'Something broke'], $response);
     $this->assertSame([], $this->getInboundActivities());
   }
 
-  public function unparseableBodyProvider(): array {
-    return [
-      'empty body' => ['', 'Empty POST body provided'],
-      'invalid JSON' => ['{"messageType": ', 'Invalid JSON in POST body. Error was: 4'],
-    ];
+  public function testLegacyCallbackDelegatesToWebhook(): void {
+    $response = $this->postLegacyCallback(json_encode(self::TEXT_MESSAGE), [
+      'provider_id' => (string) $this->providerId,
+      'key' => 'hunter2',
+    ]);
+
+    $activity = $this->getInboundActivities()[0];
+    $this->assertSame(['statusCode' => 2000, 'statusMessage' => 'ok activity_id=' . $activity['id']], $response);
+  }
+
+  public function testLegacyCallbackChecksKey(): void {
+    $response = $this->postLegacyCallback(json_encode(self::TEXT_MESSAGE), [
+      'provider_id' => (string) $this->providerId,
+      'key' => 'wrong',
+    ]);
+
+    $this->assertSame(['statusCode' => 4001, 'statusMessage' => 'Wrong authentication key'], $response);
   }
 
   /**
-   * The exception escapes the provider: there is no JSON response.
+   * Post a notification to civicrm/websms/webhook and return the response.
    *
-   * @dataProvider unparseableBodyProvider
-   */
-  public function testUnparseableBodyThrows(string $body, string $expectedMessage): void {
-    $this->expectException(Exception::class);
-    $this->expectExceptionMessage($expectedMessage);
-    $this->postRawCallback($body, []);
-  }
-
-  /**
-   * Post a JSON request to the callback page and return the response.
-   *
-   * @param array $request
+   * @param array|string $body
+   *   Arrays are sent as JSON.
    * @param array $query
    *   Query parameters, merged with provider_id and the correct key. NULL
    *   values are left out.
    */
-  private function postCallback(array $request, array $query = []): array {
-    $output = $this->postRawCallback(json_encode($request), $query);
-    // In tests civiExit() throws instead of exiting. After a successful
-    // response, the provider catches that exception and appends a second
-    // response with statusCode 5000, which never happens outside tests.
-    $responses = preg_split('/(?<=\})(?=\{)/', $output);
-    return json_decode($responses[0], TRUE);
+  private function postWebhook($body, array $query = []): array {
+    $query = array_filter($query + [
+      'provider_id' => (string) $this->providerId,
+      'key' => 'hunter2',
+    ], function ($value) {
+      return $value !== NULL;
+    });
+    $request = (new ServerRequest('POST', '/civicrm/websms/webhook', [], is_array($body) ? json_encode($body) : $body))
+      ->withQueryParams($query);
+
+    $response = CRM_Websms_Page_Webhook::handle($request);
+
+    $this->assertSame(200, $response->getStatusCode());
+    $this->assertSame('application/json', $response->getHeaderLine('Content-Type'));
+    return json_decode((string) $response->getBody(), TRUE);
   }
 
-  private function postRawCallback(string $body, array $query): string {
-    $query += ['provider_id' => $this->providerId, 'key' => 'hunter2'];
+  /**
+   * Post to core's callback page and return the response.
+   */
+  private function postLegacyCallback(string $body, array $query): array {
     foreach ($query as $name => $value) {
-      if ($value !== NULL) {
-        $_GET[$name] = $_REQUEST[$name] = (string) $value;
-      }
+      $_GET[$name] = $_REQUEST[$name] = $value;
     }
-    ob_start();
+    // Ignore the deprecation of the callback itself, pass on everything else.
+    $previous = set_error_handler(function (...$args) use (&$previous) {
+      if (str_contains($args[1], 'The websms callback civicrm/sms/callback is deprecated')) {
+        return TRUE;
+      }
+      return $previous ? $previous(...$args) : FALSE;
+    }, E_USER_DEPRECATED);
     try {
       CRM_Websms_Test_PhpInputStream::run($body, function () {
         (new CRM_SMS_Page_Callback())->run();
       });
+      $this->fail('The callback page did not send a response');
     }
     catch (CRM_Core_Exception_PrematureExitException $e) {
-      // civiExit() after the response
+      // In tests, sendJSONResponse() throws with the response as error data.
+      return array_diff_key($e->errorData, ['error_code' => TRUE]);
     }
     finally {
-      $output = ob_get_clean();
+      restore_error_handler();
     }
-    return $output;
   }
 
   private function getInboundActivities(): array {

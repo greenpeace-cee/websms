@@ -5,7 +5,6 @@ use GuzzleHttp\Exception\GuzzleException;
 
 class CRM_Websms_Provider extends CRM_SMS_Provider {
 
-
   protected $providerInfo = [];
 
   public function __construct(array $provider) {
@@ -118,143 +117,134 @@ class CRM_Websms_Provider extends CRM_SMS_Provider {
     throw new RuntimeException("API error {$statusCode}: {$statusMessage}");
   }
 
+  /**
+   * Handle requests to core's callback page (civicrm/sms/callback).
+   *
+   * @deprecated
+   *   Point LINK Mobility to civicrm/websms/webhook instead.
+   */
   public function inbound() {
-    CRM_Utils_System::setHttpHeader('Content-Type', 'application/json');
-    $this->processInboundRequest($this->getRequest());
+    CRM_Core_Error::deprecatedWarning('The websms callback civicrm/sms/callback is deprecated, use civicrm/websms/webhook instead.');
+    CRM_Utils_System::sendJSONResponse($this->handleWebhook((string) file_get_contents('php://input'), $_GET));
   }
 
-  public function processInboundRequest(array $request) {
-    // if "key" is set in the provider's api_params, check for a match against
-    // the key GET/POST parameter
-    if (!empty($this->providerInfo['api_params']['key'])) {
-      $key = $this->retrieve('key', 'String', FALSE);
-      if (empty($key)) {
-        $this->sendStatusResponse(4001, 'Missing authentication parameter "key"');
+  /**
+   * Process a notification (incoming message or delivery report).
+   *
+   * @param string $body
+   *   The request body (JSON)
+   * @param array $query
+   *   Query parameters
+   *
+   * @return array
+   *   The response for LINK Mobility, with statusCode and statusMessage. Any
+   *   statusCode other than 2000 makes LINK Mobility retry.
+   */
+  public function handleWebhook(string $body, array $query): array {
+    $expectedKey = $this->providerInfo['api_params']['key'] ?? '';
+    if ($expectedKey !== '') {
+      $key = $query['key'] ?? NULL;
+      if (!is_string($key) || $key === '') {
+        Civi::log()->warning('[websms] Notification without authentication key');
+        return self::statusResponse(4001, 'Missing authentication parameter "key"');
       }
-      if (!hash_equals($this->providerInfo['api_params']['key'], $key)) {
-        $this->sendStatusResponse(4001, 'Wrong authentication key');
+      if (!hash_equals($expectedKey, $key)) {
+        Civi::log()->warning('[websms] Notification with wrong authentication key');
+        return self::statusResponse(4001, 'Wrong authentication key');
       }
     }
 
     try {
-      $this->validateRequest($request);
-      $activity = parent::processInbound(
+      $request = $this->parseRequest($body);
+      if ($request['messageType'] === 'deliveryReport') {
+        Civi::log()->info("[websms] Delivery report for message {$request['transferId']}: {$request['deliveryReportMessageStatus']}");
+        return self::statusResponse(2000, 'ok');
+      }
+      $activity = $this->processInbound(
         $this->normalizePhone($request['senderAddress'], $request['senderAddressType']),
         $this->getBody($request),
         $this->normalizePhone($request['recipientAddress'], $request['recipientAddressType']),
         $request['notificationId']
       );
-      $this->sendStatusResponse(2000, 'ok activity_id=' . $activity->id);
+      return self::statusResponse(2000, 'ok activity_id=' . $activity->id);
     }
     catch (Exception $e) {
-      $errorCode = $e instanceof UnexpectedValueException ? 4000 : 5000;
-      $request = file_get_contents('php://input');
-      Civi::log()->error("[websms] {$e->getMessage()}", ['request' => $request]);
-      $this->sendStatusResponse($errorCode, $e->getMessage());
+      Civi::log()->error("[websms] {$e->getMessage()}", ['request' => $body]);
+      return self::statusResponse($e instanceof UnexpectedValueException ? 4000 : 5000, $e->getMessage());
     }
   }
 
-  private function sendStatusResponse($code, $message) {
-    echo json_encode([
-      'statusCode'    => $code,
-      'statusMessage' => $message,
-    ]);
-    CRM_Utils_System::civiExit();
+  private static function statusResponse(int $code, string $message): array {
+    return ['statusCode' => $code, 'statusMessage' => $message];
   }
 
   /**
-   * Parse and return request parameters
+   * Decode and validate a notification.
    *
-   * @return array
-   * @throws \Exception
+   * @throws \UnexpectedValueException
    */
-  private function getRequest() {
-    $request = file_get_contents('php://input');
-    if (empty($request)) {
-      throw new Exception('Empty POST body provided');
+  private function parseRequest(string $body): array {
+    if ($body === '') {
+      throw new UnexpectedValueException('Empty request body');
+    }
+    $request = json_decode($body, TRUE);
+    if (!is_array($request)) {
+      throw new UnexpectedValueException('Request body is not a JSON object');
     }
 
-    // TODO: use JSON_THROW_ON_ERROR
-    $request = json_decode($request, TRUE);
-    if (is_null($request)) {
-      throw new Exception('Invalid JSON in POST body. Error was: ' . json_last_error());
+    $messageType = $request['messageType'] ?? NULL;
+    if ($messageType === 'deliveryReport') {
+      $required = ['notificationId', 'transferId', 'deliveryReportMessageStatus'];
+    }
+    else {
+      $required = [
+        'messageType',
+        'notificationId',
+        'senderAddress',
+        'senderAddressType',
+        'recipientAddress',
+        'recipientAddressType',
+      ];
+      if ($messageType === 'text') {
+        $required[] = 'textMessageContent';
+      }
+    }
+    $missingFields = array_filter($required, function ($field) use ($request) {
+      return !isset($request[$field]) || $request[$field] === '';
+    });
+    if ($missingFields) {
+      throw new UnexpectedValueException('Required fields are missing: ' . implode(', ', $missingFields));
+    }
+    $invalidFields = array_filter($required, function ($field) use ($request) {
+      return !is_string($request[$field]);
+    });
+    if ($invalidFields) {
+      throw new UnexpectedValueException('Fields must be strings: ' . implode(', ', $invalidFields));
     }
 
+    if (!in_array($messageType, ['text', 'binary', 'deliveryReport'], TRUE)) {
+      throw new UnexpectedValueException("Unknown messageType {$messageType}");
+    }
+    if ($messageType === 'deliveryReport') {
+      return $request;
+    }
+    if ($request['senderAddressType'] !== 'international') {
+      throw new UnexpectedValueException("Unknown senderAddressType {$request['senderAddressType']}");
+    }
+    if (!in_array($request['recipientAddressType'], ['international', 'national', 'shortcode'], TRUE)) {
+      throw new UnexpectedValueException("Unknown recipientAddressType {$request['recipientAddressType']}");
+    }
     return $request;
   }
 
   /**
-   * Validate request parameters
-   *
-   * @param array $request
-   *
-   * @throws \UnexpectedValueException
+   * The activity details for an incoming message.
    */
-  private function validateRequest(array $request) {
-    $required = [
-      'messageType',
-      'notificationId',
-      'senderAddress',
-      'senderAddressType',
-      'recipientAddress',
-      'recipientAddressType',
-    ];
-
-    if (!empty($request['messageType']) && $request['messageType'] == 'text') {
-      $required[] = 'textMessageContent';
+  private function getBody(array $request): string {
+    if ($request['messageType'] === 'text') {
+      return $request['textMessageContent'];
     }
-    if (!empty($request['messageType']) && $request['messageType'] == 'deliveryReport') {
-      $required[] = 'deliveryReportMessageStatus';
-      $required[] = 'transferId';
-    }
-
-    $missingFields = [];
-    foreach ($required as $field) {
-      if (empty($request[$field])) {
-        $missingFields[] = $field;
-      }
-    }
-
-    if (count($missingFields) > 0) {
-      throw new UnexpectedValueException(
-        'Required fields are missing: ' . implode(', ', $missingFields)
-      );
-    }
-
-    if (!in_array($request['messageType'], ['text', 'binary', 'deliveryReport'])) {
-      throw new UnexpectedValueException("Unknown messageType {$request['messageType']}");
-    }
-
-    if ($request['senderAddressType'] != 'international') {
-      throw new UnexpectedValueException("Unknown senderAddressType {$request['senderAddressType']}");
-    }
-
-    if (!in_array($request['recipientAddressType'], ['international', 'national', 'shortcode'])) {
-      throw new UnexpectedValueException("Unknown recipientAddressType {$request['recipientAddressType']}");
-    }
-  }
-
-  /**
-   * Extract the message body from message $request
-   *
-   * @param array $request
-   *
-   * @return string
-   */
-  private function getBody(array $request) {
-    switch ($request['messageType']) {
-      case 'text':
-        return $request['textMessageContent'];
-
-      case 'binary':
-        return '[unsupported binary message]';
-
-      case 'deliveryReport':
-        return "Delivery report for message {$request['transferId']}: {$request['deliveryReportMessageStatus']}";
-
-      default:
-        throw new UnexpectedValueException("Invalid messageType {$request['messageType']}");
-    }
+    return '[unsupported binary message]';
   }
 
   /**

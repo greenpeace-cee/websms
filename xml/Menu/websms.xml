@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<menu>
+  <item>
+    <path>civicrm/websms/webhook</path>
+    <page_callback>CRM_Websms_Page_Webhook::handle</page_callback>
+    <title>websms webhook</title>
+    <access_arguments>*always allow*</access_arguments>
+    <is_public>true</is_public>
+  </item>
+</menu>

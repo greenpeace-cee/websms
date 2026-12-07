@@ -87,81 +87,110 @@ class CRM_Websms_SendTest extends CRM_Websms_Test_WebsmsTestCase {
    * @dataProvider rejectedRecipientProvider
    */
   public function testRejectedRecipientIsNotSent(string $recipient): void {
-    $exception = NULL;
-    try {
-      $this->getProvider()->send($recipient, [], 'Hello');
-    }
-    catch (Exception $e) {
-      $exception = $e;
-    }
+    [$exception] = $this->sendAndCatch($recipient);
 
-    $this->assertInstanceOf(WebSmsCom_ParameterValidationException::class, $exception);
+    $this->assertInstanceOf(CRM_Core_Exception::class, $exception);
+    $this->assertStringStartsWith("Recipient '", $exception->getMessage());
     $this->assertSame([], self::$api->getRequests());
   }
 
   public function errorProvider(): array {
     return [
-      'API error' => [
-        200,
+      'rejected recipient' => [
         ['statusCode' => 4019, 'statusMessage' => 'Invalid recipient'],
+        200,
         WebSmsCom_ApiException::class,
+        TRUE,
         'Invalid recipient',
       ],
-      'invalid token' => [
-        401,
+      'API internal error' => [
+        ['statusCode' => 5000, 'statusMessage' => 'Internal error'],
+        200,
+        WebSmsCom_ApiException::class,
+        FALSE,
+        'Internal error',
+      ],
+      'no status code' => [
+        ['statusCode' => 0, 'statusMessage' => ''],
+        200,
+        WebSmsCom_ApiException::class,
+        FALSE,
         '',
+      ],
+      'invalid token' => [
+        '',
+        401,
         WebSmsCom_AuthorizationFailedException::class,
+        FALSE,
         'Authentication failed. Invalid access token.',
       ],
       'server error' => [
-        500,
         'Internal Server Error',
+        500,
         WebSmsCom_HttpConnectionException::class,
+        FALSE,
         "Response HTTP Status: 500\nInternal Server Error",
       ],
     ];
   }
 
   /**
-   * Errors are SDK exceptions, not CRM_Core_Exception.
+   * Rejections throw CRM_Core_Exception, other errors are rethrown as is.
    *
    * @dataProvider errorProvider
    *
-   * @param int $status
    * @param array|string $body
-   * @param string $expectedException
+   * @param int $status
+   * @param string $sdkException
+   * @param bool $isRejection
    * @param string $expectedMessage
    */
-  public function testApiErrorThrowsSdkException(int $status, $body, string $expectedException, string $expectedMessage): void {
+  public function testErrorIsThrownAndLogged($body, int $status, string $sdkException, bool $isRejection, string $expectedMessage): void {
     self::$api->respond($status, $body);
 
-    $exception = NULL;
-    try {
-      $this->getProvider()->send('436801234567', [], 'Hello');
-    }
-    catch (Exception $e) {
-      $exception = $e;
-    }
+    [$exception, $log] = $this->sendAndCatch('+43 680 1234567');
 
-    $this->assertInstanceOf($expectedException, $exception);
-    $this->assertNotInstanceOf(CRM_Core_Exception::class, $exception);
+    $this->assertInstanceOf($isRejection ? CRM_Core_Exception::class : $sdkException, $exception);
+    $this->assertSame($isRejection, $exception instanceof CRM_Core_Exception);
     $this->assertSame($expectedMessage, $exception->getMessage());
+    $this->assertSame(["[websms] Sending a message to +43 680 1234567 failed: {$sdkException}: {$expectedMessage}"], $log);
   }
 
-  public function testMissingCredentialsThrow(): void {
-    $this->providerId = $this->createProvider(['api_url' => self::$api->getUrl(), 'password' => '']);
+  public function configurationErrorProvider(): array {
+    return [
+      'no token' => [
+        ['password' => ''],
+        5,
+        'password and api_url need to be set to use the websms provider',
+      ],
+      'no SMS per message' => [
+        [],
+        0,
+        'websms_max_sms_per_message must be at least 1',
+      ],
+      'URL without port' => [
+        ['api_url' => 'ftp://example.org'],
+        5,
+        'Invalid api_url for the websms provider: Invalid url when calling sms.at gateway class. Missing Port.',
+      ],
+    ];
+  }
 
-    $exception = NULL;
-    try {
-      $this->getProvider()->send('436801234567', [], 'Hello');
-    }
-    catch (Exception $e) {
-      $exception = $e;
-    }
+  /**
+   * Configuration errors are provider errors: nothing is sent.
+   *
+   * @dataProvider configurationErrorProvider
+   */
+  public function testConfigurationError(array $providerParams, int $maxSmsPerMessage, string $expectedMessage): void {
+    $this->providerId = $this->createProvider($providerParams + ['api_url' => self::$api->getUrl()]);
+    \Civi::settings()->set('websms_max_sms_per_message', $maxSmsPerMessage);
+
+    [$exception, $log] = $this->sendAndCatch('436801234567');
 
     $this->assertInstanceOf(Exception::class, $exception);
     $this->assertSame(Exception::class, get_class($exception));
-    $this->assertSame('password and api_url need to be set to use the websms provider', $exception->getMessage());
+    $this->assertSame($expectedMessage, $exception->getMessage());
+    $this->assertSame(["[websms] Sending a message to 436801234567 failed: Exception: {$expectedMessage}"], $log);
     $this->assertSame([], self::$api->getRequests());
   }
 
@@ -188,15 +217,14 @@ class CRM_Websms_SendTest extends CRM_Websms_Test_WebsmsTestCase {
     $this->assertSame([$contactId], array_map('intval', $activity['target_contact_id']));
   }
 
-  /**
-   * Core only catches CRM_Core_Exception, so SDK exceptions reach the caller.
-   */
-  public function testSendSmsApiErrorEscapes(): void {
+  public function testSendSmsReportsApiError(): void {
     self::$api->respond(200, ['statusCode' => 4019, 'statusMessage' => 'Invalid recipient']);
     $contactId = $this->createContactWithMobile('+43 680 1234567');
 
-    $this->expectException(WebSmsCom_ApiException::class);
-    $this->sendSms($contactId, '+43 680 1234567', 'Hello');
+    [$sent, , $successCount] = $this->sendSms($contactId, '+43 680 1234567', 'Hello');
+
+    $this->assertSame(['Invalid recipient'], $sent);
+    $this->assertSame(0, $successCount);
   }
 
   public function testMassSms(): void {
@@ -216,33 +244,75 @@ class CRM_Websms_SendTest extends CRM_Websms_Test_WebsmsTestCase {
       ['maxSmsPerMessage' => 5, 'messageContent' => 'Hello Anna', 'recipientAddressList' => ['436801111111']],
       ['maxSmsPerMessage' => 5, 'messageContent' => 'Hello Anna', 'recipientAddressList' => ['436802222222']],
     ], $sent);
-    $this->assertSame(2, (int) CRM_Core_DAO::singleValueQuery('
-      SELECT COUNT(*) FROM civicrm_mailing_event_delivered d
-      INNER JOIN civicrm_mailing_event_queue q ON q.id = d.event_queue_id
-      INNER JOIN civicrm_mailing_job j ON j.id = q.job_id
-      WHERE j.mailing_id = %1', [1 => [$mailingId, 'Integer']]));
+    $this->assertSame(2, $this->countDeliveries($mailingId));
   }
 
   /**
-   * Mass SMS (CRM_Mailing_BAO_SMSJob) only catches CRM_Core_Exception: an SDK
-   * exception aborts the job after the first recipient.
+   * A failed recipient is skipped, the job continues with the next one.
    */
-  public function testMassSmsApiErrorAbortsJob(): void {
+  public function testMassSmsContinuesAfterApiError(): void {
     self::$api->respond(200, ['statusCode' => 4019, 'statusMessage' => 'Invalid recipient']);
     $contactIds = [
       $this->createContactWithMobile('+43 680 1111111'),
       $this->createContactWithMobile('+43 680 2222222'),
     ];
-    $this->scheduleMassSms($contactIds, 'Hello');
+    $mailingId = $this->scheduleMassSms($contactIds, 'Hello');
 
+    civicrm_api3('Job', 'process_sms', []);
+
+    $this->assertCount(2, self::$api->getRequests());
+    $this->assertSame(0, $this->countDeliveries($mailingId));
+    $this->assertSame('Complete', $this->getJobStatus($mailingId));
+  }
+
+  /**
+   * A provider error stops the job, so the next run sends the rest.
+   */
+  public function testMassSmsStopsOnProviderError(): void {
+    self::$api->respond(401, '');
+    $contactIds = [
+      $this->createContactWithMobile('+43 680 1111111'),
+      $this->createContactWithMobile('+43 680 2222222'),
+    ];
+    $mailingId = $this->scheduleMassSms($contactIds, 'Hello');
+
+    $exception = NULL;
     try {
       civicrm_api3('Job', 'process_sms', []);
-      $this->fail('Expected an exception');
     }
     catch (CRM_Core_Exception $e) {
-      $this->assertStringContainsString('Invalid recipient', $e->getMessage());
+      $exception = $e;
     }
+
+    $this->assertNotNull($exception);
+    $this->assertStringContainsString('Authentication failed', $exception->getMessage());
     $this->assertCount(1, self::$api->getRequests());
+    $this->assertSame('Running', $this->getJobStatus($mailingId));
+
+    self::$api->reset();
+    civicrm_api3('Job', 'process_sms', []);
+
+    $this->assertCount(2, self::$api->getRequests());
+    $this->assertSame(2, $this->countDeliveries($mailingId));
+    $this->assertSame('Complete', $this->getJobStatus($mailingId));
+  }
+
+  /**
+   * Send a message and return the exception and the error messages logged.
+   */
+  private function sendAndCatch(string $recipient): array {
+    $exception = NULL;
+    $log = CRM_Websms_Test_LogCapture::start();
+    try {
+      $this->getProvider()->send($recipient, [], 'Hello');
+    }
+    catch (Exception $e) {
+      $exception = $e;
+    }
+    finally {
+      $log->stop();
+    }
+    return [$exception, $log->getMessages('error')];
   }
 
   /**
@@ -254,6 +324,20 @@ class CRM_Websms_SendTest extends CRM_Websms_Test_WebsmsTestCase {
       ksort($message);
       return $message;
     }, self::$api->getRequests());
+  }
+
+  private function getJobStatus(int $mailingId): string {
+    return CRM_Core_DAO::singleValueQuery('
+      SELECT status FROM civicrm_mailing_job
+      WHERE mailing_id = %1 AND parent_id IS NULL', [1 => [$mailingId, 'Integer']]);
+  }
+
+  private function countDeliveries(int $mailingId): int {
+    return (int) CRM_Core_DAO::singleValueQuery('
+      SELECT COUNT(*) FROM civicrm_mailing_event_delivered d
+      INNER JOIN civicrm_mailing_event_queue q ON q.id = d.event_queue_id
+      INNER JOIN civicrm_mailing_job j ON j.id = q.job_id
+      WHERE j.mailing_id = %1', [1 => [$mailingId, 'Integer']]);
   }
 
   private function getProvider(): CRM_SMS_Provider {

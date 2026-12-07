@@ -67,7 +67,7 @@ class CRM_Websms_SendTest extends CRM_Websms_Test_WebsmsTestCase {
     $this->assertSame(2, $this->getSentMessages()[0]['maxSmsPerMessage']);
   }
 
-  public function recipientProvider(): array {
+  public static function recipientProvider(): array {
     return [
       'international with spaces' => ['+43 680 1234567', '436801234567'],
       // core's stripPhone() removes leading 1s (North American trunk prefix)
@@ -84,7 +84,7 @@ class CRM_Websms_SendTest extends CRM_Websms_Test_WebsmsTestCase {
     $this->assertSame([$expectedRecipient], $this->getSentMessages()[0]['recipientAddressList']);
   }
 
-  public function rejectedRecipientProvider(): array {
+  public static function rejectedRecipientProvider(): array {
     return [
       'international with 00 prefix' => ['0043 680 1234567'],
       'national' => ['0680 1234567'],
@@ -104,7 +104,7 @@ class CRM_Websms_SendTest extends CRM_Websms_Test_WebsmsTestCase {
     $this->assertSame([], self::$api->getRequests());
   }
 
-  public function errorProvider(): array {
+  public static function errorProvider(): array {
     return [
       'rejected recipient' => [
         ['statusCode' => 4019, 'statusMessage' => 'Invalid recipient'],
@@ -171,7 +171,7 @@ class CRM_Websms_SendTest extends CRM_Websms_Test_WebsmsTestCase {
     $this->assertSame(["[websms] Sending a message to +43 680 1234567 failed: {$expectedMessage}"], $log);
   }
 
-  public function configurationErrorProvider(): array {
+  public static function configurationErrorProvider(): array {
     return [
       'no token' => [
         ['password' => ''],
@@ -424,17 +424,12 @@ class CRM_Websms_SendTest extends CRM_Websms_Test_WebsmsTestCase {
   }
 
   private function scheduleMassSms(array $contactIds, string $text): int {
-    // Mass SMS has no opt-out link or postal address.
-    \Civi::settings()->set('disable_mandatory_tokens_check', TRUE);
     $groupId = (int) civicrm_api3('Group', 'create', ['title' => 'SMS recipients ' . uniqid()])['id'];
     foreach ($contactIds as $contactId) {
       civicrm_api3('GroupContact', 'create', ['group_id' => $groupId, 'contact_id' => $contactId]);
     }
     return (int) civicrm_api3('Mailing', 'create', [
       'name' => 'Mass SMS',
-      'subject' => 'Mass SMS',
-      'header_id' => '',
-      'footer_id' => '',
       'sms_provider_id' => $this->providerId,
       'body_text' => $text,
       'groups' => ['include' => [$groupId]],

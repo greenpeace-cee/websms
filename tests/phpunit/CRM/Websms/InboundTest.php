@@ -111,7 +111,7 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
     $this->assertSame($message->from, $this->getInboundActivities()[0]['phone_number']);
   }
 
-  public function messageDetailsProvider(): array {
+  public static function messageDetailsProvider(): array {
     return [
       'binary' => [
         [
@@ -154,7 +154,7 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
     $this->assertSame([], $this->getInboundActivities());
   }
 
-  public function invalidRequestProvider(): array {
+  public static function invalidRequestProvider(): array {
     return [
       'empty body' => [
         '',
@@ -217,7 +217,7 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
     $this->assertSame([], $this->getInboundActivities());
   }
 
-  public function authenticationProvider(): array {
+  public static function authenticationProvider(): array {
     return [
       'missing key' => [
         ['key' => NULL],
@@ -271,7 +271,7 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
     }
   }
 
-  public function unknownProviderProvider(): array {
+  public static function unknownProviderProvider(): array {
     return [
       'no provider ID' => [['provider_id' => NULL]],
       'not a number' => [['provider_id' => 'abc']],

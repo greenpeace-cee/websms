@@ -48,6 +48,12 @@ class CRM_Websms_Provider extends CRM_SMS_Provider {
   }
 
   public function processInboundRequest(array $request) {
+    // Core's callback page can also find the provider by name, without
+    // loading its settings (and key).
+    if (empty($this->providerInfo)) {
+      $this->sendStatusResponse(4000, 'Unknown provider');
+    }
+
     // if "key" is set in the provider's api_params, check for a match against
     // the key GET/POST parameter
     if (!empty($this->providerInfo['api_params']['key'])) {

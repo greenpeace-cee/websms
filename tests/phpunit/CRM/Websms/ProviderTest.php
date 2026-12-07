@@ -107,6 +107,24 @@ class CRM_Websms_ProviderTest extends \PHPUnit\Framework\TestCase implements Hea
     }
   }
 
+  public function testInboundWithoutProviderSettingsIsRejected() {
+    $this->expectOutputString(json_encode([
+      'statusCode'    => 4000,
+      'statusMessage' => 'Unknown provider',
+    ]));
+    // As created by core's callback page for ?provider=websms.provider
+    $provider = new CRM_Websms_Provider(['provider' => 'websms.provider']);
+    try {
+      $provider->processInboundRequest(self::SAMPLE_REQUEST);
+    }
+    catch (CRM_Core_Exception_PrematureExitException $e) {
+      // ignore
+    }
+    $this->assertEquals(0, $this->callAPISuccessGetCount('Activity', [
+      'activity_type_id' => 'Inbound SMS',
+    ]));
+  }
+
   public function testInboundEntityResult() {
     $this->expectOutputRegex('/^{"statusCode":2000,"statusMessage":"ok activity_id=(\d+)"}/');
     $this->processInboundRequest();

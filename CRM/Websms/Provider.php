@@ -9,7 +9,7 @@ class CRM_Websms_Provider extends CRM_SMS_Provider {
 
   public function __construct(array $provider) {
     if (!empty($provider['provider_id'])) {
-      $this->providerInfo = CRM_SMS_BAO_Provider::getProviderInfo($provider['provider_id']);
+      $this->providerInfo = CRM_SMS_BAO_SmsProvider::getProviderInfo($provider['provider_id']);
     }
   }
 

@@ -62,7 +62,8 @@ function websms_civicrm_uninstall() {
     ->execute();
   // TODO: convert to APIv4 once SmsProvider is available
   civicrm_api3('SmsProvider', 'get', [
-    'name'                   => 'websms',
+    'name'                   => 'websms.provider',
+    'options'                => ['limit' => 0],
     'api.SmsProvider.delete' => [],
   ]);
 }

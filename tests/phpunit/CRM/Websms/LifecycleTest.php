@@ -33,17 +33,13 @@ class CRM_Websms_LifecycleTest extends CRM_Websms_Test_WebsmsTestCase {
     $this->assertSame('1', $this->getProvider($providerId)['is_active']);
   }
 
-  /**
-   * Uninstall deletes providers named "websms", but providers are stored with
-   * the option value "websms.provider" as their name, so they are kept.
-   */
-  public function testUninstallRemovesOptionButKeepsProviders(): void {
+  public function testUninstallRemovesOptionAndProviders(): void {
     $providerId = $this->createProvider();
 
     websms_civicrm_uninstall();
 
     $this->assertNull($this->getProviderOption());
-    $this->assertSame(1, civicrm_api3('SmsProvider', 'getcount', ['id' => $providerId]));
+    $this->assertSame(0, civicrm_api3('SmsProvider', 'getcount', ['id' => $providerId]));
   }
 
   private function getProviderOption(): ?array {

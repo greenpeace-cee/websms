@@ -36,7 +36,7 @@ class CRM_Websms_Provider extends CRM_SMS_Provider {
    *   HTTP errors, unreadable responses). Mass SMS jobs stop and are resumed
    *   by the next run.
    */
-  public function send($recipients, $header, $message, $dncID = NULL) {
+  public function send($recipients, $header, $message, $jobID = NULL, $userID = NULL) {
     try {
       return $this->sendTextMessage($recipients, $message);
     }

@@ -11,11 +11,6 @@ require_once 'websms.civix.php';
  */
 function websms_civicrm_config(&$config) {
   _websms_civix_civicrm_config($config);
-
-  if (isset(Civi::$statics[__FUNCTION__])) {
-    return;
-  }
-  Civi::$statics[__FUNCTION__] = 1;
 }
 
 /**

@@ -1,15 +1,15 @@
 # websms
 
-[![CircleCI](https://circleci.com/gh/greenpeace-cee/websms.svg?style=svg)](https://circleci.com/gh/greenpeace-cee/websms)
+[![Run unit tests](https://github.com/greenpeace-cee/websms/actions/workflows/unit-tests.yml/badge.svg)](https://github.com/greenpeace-cee/websms/actions/workflows/unit-tests.yml)
 
-Send and receive text messages in CiviCRM using [websms](https://websms.at/).
+Send and receive text messages in CiviCRM using [websms](https://websms.at/) (LINK Mobility).
 
 The extension is licensed under [AGPL-3.0](LICENSE.txt).
 
 ## Requirements
 
-* PHP v7.1+
-* CiviCRM 5.19+
+* PHP 8.5+
+* CiviCRM 6.21+
 
 ## Installation (Web UI)
 
@@ -22,8 +22,6 @@ install it with the command-line tool [cv](https://github.com/civicrm/cv).
 
 ```bash
 git clone https://github.com/greenpeace-cee/websms.git
-cd websms
-composer install
 cv en websms
 ```
 
@@ -54,8 +52,8 @@ To forward incoming messages to CiviCRM, [add a new HTTP(S) forwarding rule](htt
 with the following settings:
 
 * **URL:**
-  * On Drupal: `https://civicrm.example.org/civicrm/sms/callback?provider_id={id_of_websms_provider}&key={random_key}`
-  * On WordPress: `https://civicrm.example.org/?page=CiviCRM&q=civicrm%2Fsms%2Fcallback&provider_id={id_of_websms_provider}&key={random_key}`
+  * On Drupal and Standalone: `https://civicrm.example.org/civicrm/websms/webhook?provider_id={id_of_websms_provider}&key={random_key}`
+  * On WordPress: `https://civicrm.example.org/?civiwp=CiviCRM&q=civicrm%2Fwebsms%2Fwebhook&provider_id={id_of_websms_provider}&key={random_key}`
 * **Data format**: JSON
 
 Replace `civicrm.example.org` with the hostname of your CiviCRM installation,
@@ -63,3 +61,31 @@ Replace `civicrm.example.org` with the hostname of your CiviCRM installation,
 the "Edit" link to see it) and `{random_key}` with the random key you generated
 in the previous step. If you haven't configured a key, remove the `&key={random_key}`
 bit from the URL.
+
+Incoming messages are recorded as "Inbound SMS" activities. Delivery reports are
+confirmed and written to the CiviCRM log.
+
+## Sending
+
+Messages can only be sent to phone numbers in international format, e.g.
+`+43 676 1234567`. Numbers in national format or with a `00` prefix are
+rejected. Numbers with country code 1 (North America) are sent to the wrong
+number: the 1 is removed.
+
+Long messages are split into at most 5 SMS. To change the limit, set
+`websms_max_sms_per_message`:
+
+```bash
+cv api4 Setting.set +v websms_max_sms_per_message=3
+```
+
+## Development
+
+Run the tests in a buildkit/civibuild environment:
+
+```bash
+CIVICRM_UF=UnitTests phpunit9
+```
+
+Tests for the optional integration with [normalize](https://github.com/greenpeace-cee/com.cividesk.normalize)
+run if that extension is available. Set `WEBSMS_TEST_WITHOUT_OPTIONAL_EXTENSIONS=1` to run the tests without it.

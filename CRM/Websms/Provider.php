@@ -141,6 +141,12 @@ class CRM_Websms_Provider extends CRM_SMS_Provider {
    *   statusCode other than 2000 makes LINK Mobility retry.
    */
   public function handleWebhook(string $body, array $query): array {
+    // Core's callback page can also find the provider by name, without
+    // loading its settings (and key).
+    if (empty($this->providerInfo)) {
+      Civi::log()->warning('[websms] Notification for a provider without ID');
+      return self::statusResponse(4000, 'Unknown provider');
+    }
     $expectedKey = $this->providerInfo['api_params']['key'] ?? '';
     if ($expectedKey !== '') {
       $key = $query['key'] ?? NULL;

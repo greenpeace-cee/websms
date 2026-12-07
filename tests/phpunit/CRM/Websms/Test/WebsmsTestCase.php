@@ -77,7 +77,7 @@ abstract class CRM_Websms_Test_WebsmsTestCase extends \PHPUnit\Framework\TestCas
   }
 
   public function tearDown(): void {
-    foreach (['provider_id', 'key'] as $param) {
+    foreach (['provider_id', 'provider', 'key'] as $param) {
       unset($_REQUEST[$param], $_GET[$param], $_POST[$param]);
     }
     parent::tearDown();

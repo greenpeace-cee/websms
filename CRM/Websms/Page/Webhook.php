@@ -14,6 +14,7 @@ class CRM_Websms_Page_Webhook {
     $query = $request->getQueryParams();
     $provider = self::getProvider($query['provider_id'] ?? NULL);
     if (!$provider) {
+      Civi::log()->warning('[websms] Notification for an unknown or inactive provider');
       return self::createResponse(['statusCode' => 4000, 'statusMessage' => 'Unknown provider']);
     }
     return self::createResponse($provider->handleWebhook((string) $request->getBody(), $query));

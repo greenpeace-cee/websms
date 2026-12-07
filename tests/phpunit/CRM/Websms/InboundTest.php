@@ -335,6 +335,19 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
   }
 
   /**
+   * Core's callback page also finds the provider by name, without an ID.
+   */
+  public function testLegacyCallbackRejectsProviderName(): void {
+    $response = $this->postLegacyCallback(json_encode(self::TEXT_MESSAGE), [
+      'provider' => 'websms.provider',
+    ]);
+
+    $this->assertSame(['statusCode' => 4000, 'statusMessage' => 'Unknown provider'], $response);
+    $this->assertSame([], $this->getInboundActivities());
+    $this->assertSame([], $this->inboundMessages);
+  }
+
+  /**
    * Post a notification to civicrm/websms/webhook and return the response.
    *
    * @param array|string $body

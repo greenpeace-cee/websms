@@ -2,6 +2,7 @@
 
 use Civi\Api4\Activity;
 use Civi\Api4\Contact;
+use Civi\Api4\Country;
 use GuzzleHttp\Psr7\ServerRequest;
 
 /**
@@ -125,6 +126,64 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
     $this->postWebhook(['senderAddress' => '4312'] + self::TEXT_MESSAGE);
 
     $this->assertSame('4312', $this->inboundMessages[0]->from);
+  }
+
+  /**
+   * Numbers stay as sent if normalize doesn't know the default country.
+   */
+  public function testUnknownDefaultCountryKeepsNumbers(): void {
+    if (!self::isExtensionInstalled('com.cividesk.normalize')) {
+      $this->markTestSkipped('com.cividesk.normalize is not installed');
+    }
+    $originalCountry = Civi::settings()->get('defaultContactCountry');
+    // libphonenumber has no region AQ (Antarctica)
+    $this->setDefaultContactCountry(Country::get(FALSE)
+      ->addWhere('iso_code', '=', 'AQ')
+      ->execute()
+      ->single()['id']);
+    $log = CRM_Websms_Test_LogCapture::start();
+    try {
+      $response = $this->postWebhook(self::TEXT_MESSAGE);
+    }
+    finally {
+      $log->stop();
+      $this->setDefaultContactCountry($originalCountry);
+    }
+
+    $this->assertSame(2000, $response['statusCode']);
+    $this->assertSame('436801234567', $this->inboundMessages[0]->from);
+    $this->assertSame('0800911971', $this->inboundMessages[0]->to);
+    $warnings = $log->getMessages('warning');
+    $this->assertCount(2, $warnings);
+    foreach ($warnings as $warning) {
+      $this->assertStringStartsWith('[websms] Phone number not formatted: ', $warning);
+      $this->assertStringContainsString('AQ', $warning);
+    }
+  }
+
+  /**
+   * An enabled normalize without the PhoneNumber API (older than 2.0) fails
+   * the notification, so it is retried.
+   */
+  public function testMissingPhoneNumberApiIsReported(): void {
+    if (!self::isExtensionInstalled('com.cividesk.normalize')) {
+      $this->markTestSkipped('com.cividesk.normalize is not installed');
+    }
+    $listener = function ($event) {
+      if ($event->getApiRequestSig() === '4.phonenumber.parse') {
+        throw new \Civi\API\Exception\NotImplementedException('API (PhoneNumber, parse) does not exist');
+      }
+    };
+    Civi::dispatcher()->addListener('civi.api.prepare', $listener);
+    try {
+      $response = $this->postWebhook(self::TEXT_MESSAGE);
+    }
+    finally {
+      Civi::dispatcher()->removeListener('civi.api.prepare', $listener);
+    }
+
+    $this->assertSame(['statusCode' => 5000, 'statusMessage' => 'API (PhoneNumber, parse) does not exist'], $response);
+    $this->assertSame([], $this->getInboundActivities());
   }
 
   public static function messageDetailsProvider(): array {
@@ -412,6 +471,17 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
     finally {
       restore_error_handler();
     }
+  }
+
+  /**
+   * Set the default country, and make normalize read it again.
+   */
+  private function setDefaultContactCountry($countryId): void {
+    Civi::settings()->set('defaultContactCountry', $countryId);
+    unset(Civi::$statics['CRM_Core_BAO_Country::defaultContactCountry']);
+    \Closure::bind(function () {
+      self::$_singleton = NULL;
+    }, NULL, CRM_Utils_Normalize::class)();
   }
 
   private function getInboundActivities(): array {

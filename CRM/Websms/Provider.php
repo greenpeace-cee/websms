@@ -1,5 +1,6 @@
 <?php
 
+use Civi\API\Exception\NotImplementedException;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
 
@@ -256,20 +257,31 @@ class CRM_Websms_Provider extends CRM_SMS_Provider {
   /**
    * Format a phone number with com.cividesk.normalize, if it is enabled.
    *
-   * Numbers that normalize considers invalid are returned unchanged.
+   * Numbers that normalize considers invalid, or that PhoneNumber.parse fails
+   * on (e.g. with a default country libphonenumber doesn't know), are
+   * returned unchanged.
    *
-   * @throws \CRM_Core_Exception
-   *   Also when normalize is older than 2.0 and has no PhoneNumber API.
+   * @throws \Civi\API\Exception\NotImplementedException
+   *   When normalize is older than 2.0 and has no PhoneNumber API.
    */
   private function normalizePhone(string $phone, string $type): string {
     if (!CRM_Extension_System::singleton()->getManager()->isEnabled('com.cividesk.normalize')) {
       return $phone;
     }
-    // International numbers need a + prefix to be recognized as such
-    $parsed = civicrm_api4('PhoneNumber', 'parse', [
-      'phone' => $type === 'international' ? '+' . $phone : $phone,
-      'checkPermissions' => FALSE,
-    ])->single();
+    try {
+      // International numbers need a + prefix to be recognized as such
+      $parsed = civicrm_api4('PhoneNumber', 'parse', [
+        'phone' => $type === 'international' ? '+' . $phone : $phone,
+        'checkPermissions' => FALSE,
+      ])->single();
+    }
+    catch (NotImplementedException $e) {
+      throw $e;
+    }
+    catch (CRM_Core_Exception $e) {
+      Civi::log()->warning("[websms] Phone number not formatted: {$e->getMessage()}");
+      return $phone;
+    }
     return $parsed['valid'] ? $parsed['normalized'] : $phone;
   }
 

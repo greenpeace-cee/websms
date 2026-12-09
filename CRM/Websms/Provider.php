@@ -254,28 +254,23 @@ class CRM_Websms_Provider extends CRM_SMS_Provider {
   }
 
   /**
-   * Normalize phone number using com.cividesk.normalize (if installed)
+   * Format a phone number with com.cividesk.normalize, if it is enabled.
    *
-   * @param $phone
-   * @param $type
+   * Numbers that normalize considers invalid are returned unchanged.
    *
-   * @return string
+   * @throws \CRM_Core_Exception
+   *   Also when normalize is older than 2.0 and has no PhoneNumber API.
    */
-  private function normalizePhone($phone, $type) {
-    if (class_exists('CRM_Utils_Normalize')) {
-      $tempPhone = $phone;
-      // international numbers need a + prefix to be recognized by normalize
-      if ($type == 'international') {
-        $tempPhone = '+' . $tempPhone;
-      }
-      // normalize_phone() reads phone_type_id to pick a phone type
-      $normalizedPhone = ['phone' => $tempPhone, 'phone_type_id' => NULL];
-      $normalize = CRM_Utils_Normalize::singleton();
-      if ($normalize->normalize_phone($normalizedPhone)) {
-        $phone = $normalizedPhone['phone'];
-      }
+  private function normalizePhone(string $phone, string $type): string {
+    if (!CRM_Extension_System::singleton()->getManager()->isEnabled('com.cividesk.normalize')) {
+      return $phone;
     }
-    return $phone;
+    // International numbers need a + prefix to be recognized as such
+    $parsed = civicrm_api4('PhoneNumber', 'parse', [
+      'phone' => $type === 'international' ? '+' . $phone : $phone,
+      'checkPermissions' => FALSE,
+    ])->single();
+    return $parsed['valid'] ? $parsed['normalized'] : $phone;
   }
 
 }

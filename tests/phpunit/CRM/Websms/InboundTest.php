@@ -115,6 +115,18 @@ class CRM_Websms_InboundTest extends CRM_Websms_Test_WebsmsTestCase {
     $this->assertSame($message->from, $this->getInboundActivities()[0]['phone_number']);
   }
 
+  /**
+   * Numbers that normalize considers invalid stay as sent.
+   */
+  public function testInvalidSenderNumberIsKept(): void {
+    if (!self::isExtensionInstalled('com.cividesk.normalize')) {
+      $this->markTestSkipped('com.cividesk.normalize is not installed');
+    }
+    $this->postWebhook(['senderAddress' => '4312'] + self::TEXT_MESSAGE);
+
+    $this->assertSame('4312', $this->inboundMessages[0]->from);
+  }
+
   public static function messageDetailsProvider(): array {
     return [
       'binary' => [

@@ -16,28 +16,20 @@ use Civi\Test\TransactionalInterface;
 abstract class CRM_Websms_Test_WebsmsTestCase extends \PHPUnit\Framework\TestCase implements HeadlessInterface, HookInterface, TransactionalInterface {
 
   /**
-   * Extensions websms integrates with, but does not require, and a class that
-   * websms uses to detect each of them.
+   * Extensions websms integrates with when they are enabled, but does not
+   * require.
    *
    * - com.cividesk.normalize: formats the phone numbers of inbound messages
    */
   public const OPTIONAL_EXTENSIONS = [
-    'com.cividesk.normalize' => 'CRM_Utils_Normalize',
+    'com.cividesk.normalize',
   ];
 
   public function setUpHeadless() {
-    $environment = \Civi\Test::headless()
+    return \Civi\Test::headless()
       ->installMe(__DIR__)
       ->install(self::getAvailableOptionalExtensions())
       ->apply();
-    // bootstrap.php boots from the test database of the previous run, which
-    // makes the classes of its extensions loadable for the whole run.
-    foreach (self::OPTIONAL_EXTENSIONS as $key => $class) {
-      if (!self::isExtensionInstalled($key) && class_exists($class)) {
-        throw new RuntimeException("{$key} is not installed, but its classes are still loadable from the previous run. Run the tests again.");
-      }
-    }
-    return $environment;
   }
 
   /**
@@ -51,7 +43,7 @@ abstract class CRM_Websms_Test_WebsmsTestCase extends \PHPUnit\Framework\TestCas
     }
     $container = \CRM_Extension_System::singleton()->getFullContainer();
     $available = [];
-    foreach (array_keys(self::OPTIONAL_EXTENSIONS) as $key) {
+    foreach (self::OPTIONAL_EXTENSIONS as $key) {
       try {
         $container->getPath($key);
         $available[] = $key;

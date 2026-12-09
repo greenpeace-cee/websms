@@ -10,6 +10,8 @@ The extension is licensed under [AGPL-3.0](LICENSE.txt).
 
 * PHP 8.5+
 * CiviCRM 6.21+
+* Optional: [normalize](https://github.com/greenpeace-cee/com.cividesk.normalize) 2.0+ formats the phone numbers of
+  incoming messages.
 
 ## Installation (Web UI)
 
